@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>THROWHANDS — two-player over Nostr</title>
+<link rel="stylesheet" href="RPS.css" />
+<style>
+/* THROWHANDS online layer — budget: ≤140 lines, ≤12 keyframes, no external requests */
+.game-container { width: 480px; max-width: 100%; }
+[hidden] { display: none !important; }
+/* scanline veil — static, pointer-events: none */
+body::after { content: ""; position: fixed; inset: 0; z-index: 10; pointer-events: none; background: repeating-linear-gradient(0deg, rgba(0, 0, 0, .14) 0 2px, transparent 2px 4px); }
+/* headers — monospace, uppercase, glow */
+.title, .tagline, #round-label, #score, #result-text, #guest-hint, .instructions-toggle { font-family: ui-monospace, "Cascadia Code", "Courier New", monospace; text-transform: uppercase; letter-spacing: .12em; text-shadow: 0 0 6px currentColor; }
+.tagline { margin: 0 0 20px; color: var(--tie-color); }
+#status-line { min-height: 1.4em; margin: 0 0 12px; color: var(--heading-color); }
+/* controls — square corners, 2px neon borders, ≥44px touch targets */
+button, select { font: inherit; min-height: 44px; min-width: 44px; padding: 8px 14px; border: 2px solid cyan; border-radius: 0; background: transparent; color: cyan; cursor: pointer; }
+button:focus-visible, select:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid cyan; outline-offset: 2px; }
+#lock-btn { border-color: var(--win-color); color: var(--win-color); }
+#clear-btn { border-color: var(--lose-color); color: var(--lose-color); }
+button:disabled { opacity: .4; cursor: default; }
+/* home */
+#screen-home label { display: block; margin: 14px 0 6px; }
+#create-btn { font-size: 16px; margin-top: 14px; }
+/* nav — back + home, cyan line art; blue = structure, white = text */
+.nav { display: flex; align-items: center; gap: 10px; width: 100%; margin: 0 0 10px; }
+.nav-btn { display: inline-flex; align-items: center; gap: 7px; padding: 8px 12px; }
+a.nav-btn { text-decoration: none; color: cyan; font-size: 14px; border: 2px solid cyan; border-radius: 0; background: transparent; }
+.nav-icon { flex: none; filter: drop-shadow(0 0 4px currentColor); }
+.nav-label { font-family: ui-monospace, "Cascadia Code", "Courier New", monospace; text-transform: uppercase; letter-spacing: .12em; }
+.nav-rule { flex: 1; height: 1px; background: linear-gradient(90deg, cyan, rgba(0, 229, 255, 0)); box-shadow: 0 0 6px cyan; margin-left: 8px; }
+/* hud — neon corner brackets on the frame (diagonal pair, cyan line art) */
+.game-container { position: relative; }
+.hud { position: absolute; inset: 6px; pointer-events: none; }
+.hud::before, .hud::after { content: ""; position: absolute; width: 22px; height: 22px; }
+.hud::before { top: 0; left: 0; border-top: 2px solid cyan; border-left: 2px solid cyan; box-shadow: -2px -2px 8px rgba(0, 229, 255, .35); }
+.hud::after { bottom: 0; right: 0; border-bottom: 2px solid cyan; border-right: 2px solid cyan; box-shadow: 2px 2px 8px rgba(0, 229, 255, .35); }
+/* stage — game + optional chat panel; panel off = game re-centers */
+.stage { display: flex; align-items: flex-start; justify-content: center; gap: 18px; width: 100%; }
+.chat-panel { display: flex; flex-direction: column; width: 300px; max-width: 92vw; max-height: 80vh; border: 2px solid cyan; background: var(--background-color); box-shadow: 0 0 10px cyan; }
+.chat-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid cyan; }
+.chat-title { font-family: ui-monospace, "Cascadia Code", "Courier New", monospace; text-transform: uppercase; letter-spacing: .12em; text-shadow: 0 0 6px currentColor; color: cyan; font-size: 13px; }
+.chat-note { font-size: 11px; color: var(--text-color); opacity: .75; margin-right: auto; }
+.chat-close { min-height: 0; padding: 4px 8px; }
+.chat-log { display: flex; flex-direction: column; gap: 6px; padding: 10px; overflow-y: auto; min-height: 120px; max-height: 46vh; }
+.chat-msg { font-size: 13px; color: var(--text-color); word-break: break-word; }
+.chat-msg .who { color: cyan; font-family: ui-monospace, "Cascadia Code", "Courier New", monospace; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; margin-right: 6px; }
+.chat-msg.failed { color: var(--lose-color); }
+.chat-msg.failed:hover { text-decoration: underline; cursor: pointer; }
+.chat-empty { font-size: 12px; color: var(--text-color); opacity: .7; padding: 8px 10px; }
+.chat-input { display: flex; gap: 8px; padding: 8px 10px 10px; border-top: 1px solid cyan; }
+.chat-input input { flex: 1; min-width: 0; font: inherit; padding: 8px 10px; border: 2px solid cyan; border-radius: 0; background: transparent; color: var(--text-color); }
+.chat-unread { width: 8px; height: 8px; border-radius: 50%; background: var(--win-color); box-shadow: 0 0 6px var(--win-color); }
+.chat-close:focus-visible, .chat-unread:focus-visible { outline: 2px solid cyan; outline-offset: 2px; }
+/* invite box — copy pattern: tip revealed by opacity only */
+#invite-box { width: 100%; box-sizing: border-box; margin: 12px 0; padding: 12px; border: 2px solid cyan; box-shadow: 0 0 10px cyan; }
+#invite-url { font: inherit; width: 100%; box-sizing: border-box; padding: 8px 10px; border: none; border-radius: 0; background: transparent; color: var(--text-color); }
+.copy-button { box-shadow: 0 0 10px cyan; }
+.copy { position: relative; display: inline-block; margin: 10px 0; }
+.tip { position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); white-space: nowrap; padding: 2px 10px; font-size: 13px; color: var(--win-color); background: var(--background-color); border: 1px solid var(--win-color); opacity: 0; transition: opacity .15s; pointer-events: none; }
+.copy-button[data-copied] + .tip, .copy-button[data-failed] + .tip { opacity: 1; }
+.copy-button[data-failed] + .tip { color: var(--lose-color); border-color: var(--lose-color); }
+#guest-hint { margin: 8px 0 0; font-size: 14px; }
+/* players + pattern entry */
+#players { display: flex; justify-content: space-between; width: 100%; margin: 10px 0; }
+.player-label { font-size: 14px; }
+#pattern-count { margin: 4px 0; }
+#pattern-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; min-height: 44px; }
+#pattern-chips img { height: 40px; image-rendering: pixelated; }
+.button-container { flex-wrap: wrap; }
+.throw-btn { padding: 6px; border: none; }
+.throw-btn:hover:not(:disabled) { box-shadow: none; }
+.throw-btn img { height: 60px; image-rendering: pixelated; }
+/* arena — one ambient sweep bar (transform-only) */
+#arena { position: relative; width: 100%; margin: 12px 0; padding: 28px 0 10px; overflow: hidden; }
+.hands { display: flex; justify-content: center; gap: 48px; }
+.hand img { height: 80px; image-rendering: pixelated; }
+#hand-right img { transform: scaleX(-1); }
+#arena::before { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .06; background: linear-gradient(180deg, transparent 42%, cyan 50%, transparent 58%); transform: translateY(-100%); }
+/* result banner */
+#result-banner { margin: 12px 0; padding: 10px 20px; border: 2px solid cyan; box-shadow: 0 0 10px cyan; }
+#void-reason { margin: 4px 0 0; }
+/* showtime — after both players lock, the result stage takes the whole page */
+.showtime #invite-box, .showtime #pattern-panel { display: none; }
+.showtime .hand img { height: 150px; }
+.showtime .hands { margin-bottom: 52px; }
+.showtime #round-label, .showtime #score { font-size: 22px; }
+/* round cue — winner glows green and flashes brighter at contact; the loser never flashes */
+.hand img.won { filter: drop-shadow(0 0 10px var(--win-color)); }
+.hand img.won.flash { filter: drop-shadow(0 0 18px var(--win-color)) brightness(1.5); }
+/* battle staging — per-side bump vars; the mirrored right hand flips tilt visually */
+.hand { position: relative; }
+.hand img { transform-origin: bottom center; transition: filter .12s; }
+#hand-left img.bump { --bump-x: 26px; --bump-r: 12deg; }
+#hand-right img.bump { --bump-x: -26px; --bump-r: 12deg; }
+/* blank squares — the hidden state between rounds (the choice stays secret) */
+.hand::before { content: ""; position: absolute; inset: 0; border: 2px solid var(--win-color); border-radius: 16%; box-shadow: 0 0 8px var(--win-color); opacity: 0; pointer-events: none; }
+.hand.hidden::before { opacity: 1; }
+.hand.hidden img { opacity: 0; }
+.hands.grow .hand { animation: grow-blank .55s ease-out; }
+.cue-word { position: absolute; inset-inline-start: 50%; top: calc(100% + 6px); translate: -50% 0; font-family: ui-monospace, "Cascadia Code", "Courier New", monospace; text-transform: uppercase; letter-spacing: .12em; font-size: 15px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+.cue-word.winner { color: var(--win-color); text-shadow: 0 0 6px currentColor; }
+.cue-word.loser { color: #ff7f50; text-shadow: 0 0 6px currentColor; }
+.cue-word.pop { opacity: 1; }
+.score-num { display: inline-block; }
+.score-num.pulse { color: var(--win-color); }
+/* motion — opt-in only, transform/opacity */
+@media (prefers-reduced-motion: no-preference) {
+button, select, a.nav-btn { transition: transform 120ms, box-shadow 120ms; }
+button:hover:not(:disabled), a.nav-btn:hover { transform: translateY(-1px); box-shadow: 0 0 10px currentColor; }
+button:focus-visible, select:focus-visible, a:focus-visible, input:focus-visible { box-shadow: 0 0 10px currentColor; }
+#result-banner { animation: banner-in 250ms ease-out; }
+#arena::before { animation: sweep 7s linear infinite; }
+.hand img.bump { animation: bump .5s ease-in-out; }
+.hand img.reveal-pop { animation: reveal-pop .22s ease-out; }
+.hand img.damage { animation: damage .55s ease-out; }
+.cue-word.pop { animation: cue-pop .8s ease-out; }
+.score-num.pulse { animation: score-pulse .5s ease-out; }
+.chat-close:hover, .chat-send:hover:not(:disabled) { box-shadow: 0 0 10px currentColor; }
+@keyframes bump { 0% { translate: 0 0; rotate: 0deg; } 38% { translate: var(--bump-x) 0; rotate: var(--bump-r); } 55% { translate: var(--bump-x) 0; rotate: var(--bump-r); } 100% { translate: 0 0; rotate: 0deg; } }
+@keyframes reveal-pop { from { scale: .8; } }
+@keyframes damage { 0% { scale: 1; } 30% { scale: .8; } 60% { scale: 1.12; } 100% { scale: 1; } }
+@keyframes grow-blank { from { scale: .2; opacity: 0; } }
+#arena.shake { animation: shake .3s ease-out; }
+@keyframes shake { 0%, 100% { translate: 0 0; } 25% { translate: 3px -1px; } 50% { translate: -3px 1px; } 75% { translate: 2px 0; } }
+@keyframes cue-pop { 0% { scale: .6; } 25% { scale: 1.15; } 100% { scale: 1; } }
+@keyframes score-pulse { 0% { scale: 1; } 40% { scale: 1.5; } 100% { scale: 1; } }
+@keyframes banner-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes sweep { to { transform: translateY(100%); } }
+.showtime .hand img { animation: grow-hands .9s ease-out; }
+.showtime #round-label, .showtime #score { animation: grow-text .9s ease-out; }
+@keyframes grow-hands { from { height: 80px; } }
+@keyframes grow-text { from { font-size: 15px; } }
+}
+@media (max-width: 860px) {
+.chat-panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(340px, 92vw); max-height: none; z-index: 20; }
+}
+</style>
+</head>
+<body>
+<div class="stage">
+<div class="game-container">
+<div class="hud" aria-hidden="true"></div>
+<nav class="nav" aria-label="Game navigation">
+<button type="button" class="nav-btn" id="nav-back" aria-label="Go back">
+<svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M15 4 7 12l8 8"/></svg>
+</button>
+<a class="nav-btn" href="index.html">
+<svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M4 11 12 4l8 7"/><path d="M6 10v9h12v-9"/></svg>
+<span class="nav-label">Home</span>
+</a>
+<button type="button" class="nav-btn nav-chat" id="chat-toggle" aria-expanded="false" aria-controls="chat-panel" aria-label="Open chat" hidden>
+<svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+<svg class="nav-icon" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="m9 6 6 6-6 6"/></svg>
+<span class="chat-unread" id="chat-unread" hidden></span>
+</button>
+<span class="nav-rule" aria-hidden="true"></span>
+</nav>
+<p id="status-line" role="status">Connecting…</p>
+<noscript><p>JavaScript is required to play THROWHANDS.</p></noscript>
+<section id="screen-home">
+<p class="title">THROWHANDS</p>
+<p class="tagline">two-player mode · over Nostr</p>
+<label for="rounds-select">Rounds</label>
+<select id="rounds-select">
+<option value="1">1</option>
+<option value="3" selected>3</option>
+<option value="5">5</option>
+<option value="7">7</option>
+<option value="9">9</option>
+</select>
+<button id="create-btn" type="button">Create a game</button>
+</section>
+<section id="screen-game" hidden>
+<div id="invite-box" hidden>
+<input id="invite-url" readonly />
+<span class="copy">
+<button type="button" class="copy-button" command="--copy" commandfor="invite-url" aria-label="Copy invite link">Copy</button>
+<span id="copy-tip" class="tip" role="status"></span>
+</span>
+<p id="guest-hint">Send this link to your friend</p>
+</div>
+<div id="players">
+<div id="host-label" class="player-label"></div>
+<div id="guest-label" class="player-label"></div>
+</div>
+<div id="pattern-panel">
+<div class="instructions-container">
+<button type="button" id="instructions-toggle" class="instructions-toggle">Structions <span class="down-arrow"></span></button>
+<div id="instructions-content" class="instructions-content">
+<p class="instructions-intro">Type either key:</p>
+<ul>
+<li><strong>1 or R</strong> = ✊ rock</li>
+<li><strong>2 or P</strong> = ✋ paper</li>
+<li><strong>3 or S</strong> = ✌️ scissors</li>
+</ul>
+<p>Backspace deletes your last throw · Enter locks in.</p>
+</div>
+</div>
+<div id="pattern-chips"></div>
+<p id="pattern-count">0 of 0 throws</p>
+<div class="button-container">
+<button type="button" class="throw-btn" data-throw="1"><img src="images/rock-emoji-neon.png" alt="Rock" /></button>
+<button type="button" class="throw-btn" data-throw="2"><img src="images/paper-emoji-neon.png" alt="Paper" /></button>
+<button type="button" class="throw-btn" data-throw="3"><img src="images/scissors-emoji-neon.png" alt="Scissors" /></button>
+<button type="button" id="clear-btn">Clear</button>
+<button type="button" id="lock-btn" disabled>Lock it in!</button>
+</div>
+</div>
+<div id="arena" hidden>
+<div class="hands">
+<div id="hand-left" class="hand"><img src="images/rock-emoji-neon.png" alt="" /><span class="cue-word" aria-hidden="true"></span></div>
+<div id="hand-right" class="hand"><img src="images/rock-emoji-neon.png" alt="" /><span class="cue-word" aria-hidden="true"></span></div>
+</div>
+<p id="round-label"></p>
+<p id="score"></p>
+</div>
+<div id="result-banner" role="status" hidden>
+<span id="result-text"></span>
+<p id="void-reason"></p>
+</div>
+<button type="button" id="again-btn" hidden></button>
+<button type="button" id="retry-btn" hidden>Retry send</button>
+</section>
+</div>
+<aside id="chat-panel" class="chat-panel" aria-label="Chat" hidden>
+<div class="chat-head">
+<span class="chat-title">CHAT</span>
+<span class="chat-note">public · unencrypted</span>
+<button type="button" class="chat-close" id="chat-close" aria-label="Close chat">
+<svg class="nav-icon" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="m9 6 6 6-6 6"/></svg>
+</button>
+</div>
+<div class="chat-log" id="chat-log" role="log" aria-live="polite"></div>
+<p class="chat-empty" id="chat-empty">Say hi — coordinate the rematch.<br>Chat is public on relays: no secrets, just trash talk.</p>
+<form class="chat-input" id="chat-form">
+<input type="text" id="chat-text" maxlength="280" placeholder="Type a message…" autocomplete="off">
+<button type="submit" class="chat-send" id="chat-send" aria-label="Send message">
+<svg class="nav-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg>
+</button>
+</form>
+</aside>
+</div>
+<script defer src="vendor/nostr-tools.bundle.js"></script>
+<script defer src="scripts/nostr-game.js"></script>
+<script defer src="scripts/nostr-net.js"></script>
+<script defer src="scripts/nostr-app.js"></script>
+<script>function dbgT(){document.title='THROWHANDS '+location.hash;}document.addEventListener('DOMContentLoaded',dbgT);addEventListener('hashchange',dbgT);</script><!-- TEMP-DEBUG: remove after integration test -->
+</body>
+</html>
